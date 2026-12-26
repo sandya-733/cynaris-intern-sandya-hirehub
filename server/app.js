@@ -5,7 +5,8 @@ import multer from 'multer'
 import sanitizeHtml from 'sanitize-html'
 import { mkdirSync } from 'node:fs'
 import { unlink } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { resolve, join } from 'node:path'
+import { existsSync } from 'node:fs'
 
 const statuses = ['New', 'Shortlisted', 'Rejected']
 const text = v => typeof v === 'string' && v.trim() !== ''
@@ -13,7 +14,7 @@ const id = v => /^[1-9]\d{0,8}$/.test(v)
 const wrap = fn => (req, res, next) => fn(req, res, next).catch(next)
 const fail = (res, code, error) => res.status(code).json({ error })
 
-export function createApp(db, secret) {
+export function createApp(db, secret, staticDir) {
   mkdirSync('uploads', { recursive: true })
   const upload = multer({
     dest: 'uploads', limits: { fileSize: 2 * 1024 * 1024 },
@@ -168,6 +169,12 @@ export function createApp(db, secret) {
        RETURNING a.id, a.status`, [req.body.status, req.params.id, req.user.id])
     rows.length ? res.json(rows[0]) : fail(res, 404, 'Application not found')
   }))
+
+  app.use('/api', (req, res) => fail(res, 404, 'Not found'))
+  if (staticDir && existsSync(staticDir)) {
+    app.use(express.static(staticDir))
+    app.get('*', (req, res) => res.sendFile(join(staticDir, 'index.html')))
+  }
 
   app.use((err, req, res, next) => {
     if (err.code === '23505') return fail(res, 409, 'Already exists')
