@@ -25,3 +25,27 @@ test('POST /api/jobs saves a cleaned description', async () => {
   const res = await request(app).post('/api/jobs').set('Authorization', token('employer')).send(job).expect(201)
   assert.equal(res.body.description, '<b>Hi</b>')
 })
+
+test('GET /api/applications rejects an unknown status', async () => {
+  await request(app).get('/api/applications?status=Maybe').set('Authorization', token('employer')).expect(400)
+  await request(app).get('/api/applications').set('Authorization', token('seeker')).expect(403)
+})
+test('PATCH /api/applications/:id changes a status', async () => {
+  const res = await request(app).patch('/api/applications/1').set('Authorization', token('employer')).send({ status: 'Shortlisted' }).expect(200)
+  assert.equal(res.body.id, 1)
+  await request(app).patch('/api/applications/1').set('Authorization', token('employer')).send({ status: 'Hired' }).expect(400)
+})
+
+test('GET /api/my/applications is only for seekers', async () => {
+  await request(app).get('/api/my/applications').set('Authorization', token('seeker')).expect(200)
+  await request(app).get('/api/my/applications').set('Authorization', token('employer')).expect(403)
+})
+
+test('GET /api/me needs a login and returns the user', async () => {
+  await request(app).get('/api/me').expect(401)
+  await request(app).get('/api/me').set('Authorization', token('seeker')).expect(200)
+})
+test('DELETE /api/jobs/:id is only for employers', async () => {
+  await request(app).delete('/api/jobs/1').set('Authorization', token('seeker')).expect(403)
+  await request(app).delete('/api/jobs/1').set('Authorization', token('employer')).expect(204)
+})

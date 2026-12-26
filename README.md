@@ -1,102 +1,65 @@
 # HireHub
 
-A mini job board with two user roles: employers post jobs and review applications, and job seekers browse jobs and apply with a PDF resume.
+A mini job board with two roles. Employers post jobs and manage applications. Job seekers browse jobs and apply with a PDF resume.
 
 ## Tech stack
+React (Vite), Node.js (Express), PostgreSQL, JWT auth, Docker Compose
 
-- Frontend: React (Vite)
-- Backend: Node.js (Express)
-- Database: PostgreSQL
-- Auth: JWT, with employer and seeker roles
-- Deployment files: Docker Compose
+## Features
+- Role-based login (employer or seeker) with JWT
+- Rich-text job descriptions (bold, italic, lists), sanitised on the server
+- Job list with pagination (5 jobs per page)
+- Apply with a PDF resume, stored on disk in `server/uploads`
+- Search jobs by title, company or location
+- Employers can edit and delete their own jobs (**My jobs**) and download applicants' resumes
+- Everyone can view and edit their name under **My profile**
+- Job seekers can see their applications and status under **My applications**
+- Admin panel for employers: all applications grouped by job, **filter by status** (New, Shortlisted, Rejected), and change a status
 
-## Status
+## Run with Docker Compose
+1. Copy `.env.example` to `.env` and change the values.
+2. Run `docker compose up --build`
+3. Open http://localhost:5173
 
-| Week | Milestone | State |
-|---|---|---|
-| 1 | Project setup and UI skeleton | Done |
-| 2 | Backend API, tests, database persistence | Done |
-| 4 | Frontend and backend connected, deployment | Not started |
+This starts PostgreSQL, the API (port 4000) and the web app (port 5173). Tables are created automatically, and uploads and data are kept in Docker volumes.
 
-The frontend currently shows placeholder data. It is not connected to the API yet.
+## Run without Docker
+1. Create a PostgreSQL database (a free one from neon.tech works).
+2. Copy `server/.env.example` to `server/.env` and set `DATABASE_URL` and `JWT_SECRET`.
+3. Start the backend: `cd server`, `npm install`, `npm start`
+4. In a second terminal start the frontend: `cd client`, `npm install`, `npm run dev`
+5. Open http://localhost:5173
 
-## Requirements
+Never commit `.env` files.
 
-- Node.js 22 or newer
-- A PostgreSQL database. A free one from [neon.tech](https://neon.tech) works well.
+## Try it
+1. Register an employer, post a job, and log out.
+2. Register a job seeker, open the job and upload a PDF.
+3. Log in as the employer, open **Applications**, use the status filter, and change a status.
 
-## Run the backend
-
-1. Create a PostgreSQL database and copy its connection string.
-2. Copy `server/.env.example` to `server/.env` and fill it in:
-
-       DATABASE_URL=postgresql://user:password@host/dbname
-       JWT_SECRET=a_long_random_text
-
-3. Install and start the server:
-
-       cd server
-       npm install
-       npm start
-
-The server runs on port 4000. The database tables are created automatically on startup. Check that it works at `http://localhost:4000/api/health`.
-
-Never commit `server/.env`, because it contains your database password.
-
-## Run the tests
-
-    cd server
-    npm test
-
-The tests use a fake database, so they run without PostgreSQL. They cover listing jobs, role checks when posting a job, and cleaning of the job description.
-
-## Run the frontend
-
-    cd client
-    npm install
-    npm run dev
-
-Open `http://localhost:5173`.
+## Tests
+`cd server`, `npm test`. The tests use a fake database, so PostgreSQL is not needed.
 
 ## API
-
-Send the token from login as `Authorization: Bearer <token>`.
+Send the login token as `Authorization: Bearer <token>`.
 
 | Method | Path | Who | Description |
 |---|---|---|---|
-| POST | `/api/auth/register` | anyone | Body: `name`, `email`, `password` (8+ characters), `role` (`employer` or `seeker`) |
-| POST | `/api/auth/login` | anyone | Body: `email`, `password`. Returns a token valid for 1 day |
-| GET | `/api/jobs?page=1` | anyone | Jobs, 5 per page, newest first |
-| GET | `/api/jobs/:id` | anyone | One job |
-| POST | `/api/jobs` | employer | Body: `title`, `company`, `location`, `description` (HTML is sanitised) |
-| POST | `/api/jobs/:id/apply` | seeker | Form data with a PDF file in the field `resume` (max 2 MB). One application per job |
-| GET | `/api/jobs/:id/applications?status=New` | employer who owns the job | Applications, optionally filtered by `New`, `Shortlisted` or `Rejected` |
+| POST | /api/auth/register | anyone | name, email, password (8+), role |
+| POST | /api/auth/login | anyone | Returns a token valid for 1 day |
+| GET | /api/jobs?page=1&q=react | anyone | 5 jobs per page, optional search, returns `jobs`, `page`, `pages` |
+| GET | /api/my/jobs | employer | The employer's own jobs |
+| PUT, DELETE | /api/jobs/:id | employer who owns it | Edit or delete a job (deleting also removes its applications) |
+| GET | /api/applications/:id/resume | employer who owns the job | Download the PDF |
+| GET, PATCH | /api/me | any logged-in user | View or change your name |
+| GET | /api/jobs/:id | anyone | One job |
+| POST | /api/jobs | employer | title, company, location, description |
+| POST | /api/jobs/:id/apply | seeker | PDF in field `resume`, max 2 MB, one per job |
+| GET | /api/my/applications | seeker | The seeker's own applications and their status |
+| GET | /api/applications?status=New | employer | Applications for the employer's jobs |
+| PATCH | /api/applications/:id | employer | Body: `status` |
+| GET | /api/jobs/:id/applications?status=New | employer | Applications for one job |
 
-Errors return JSON like `{ "error": "message" }` with the matching status code (400, 401, 403, 404, 409 or 500).
-
-## Project structure
-
-    client/                React app (placeholder data for now)
-    server/
-      app.js               Express routes
-      index.js             Starts the server and creates the tables
-      schema.sql           Database tables
-      test/                Unit tests
-      uploads/             Uploaded resumes (created at runtime, not committed)
-    docker-compose.yml     Database, server and client containers
-    .env.example           Variables for Docker Compose
-
-## Docker Compose (optional)
-
-Docker Compose is included for the final deployment milestone and has not been tested yet.
-
-    cp .env.example .env
-    docker compose up --build
-
-## Not built yet
-
-- Connecting the frontend to the API
-- Rich-text editor in the job form
-- Resume upload from the frontend
-- Updating an application's status
-- Deployment
+## Known limits
+- Deleting a job removes its applications but leaves the resume files on disk.
+- The Docker setup runs the Vite dev server for the frontend and has not been run on every machine.

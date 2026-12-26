@@ -58,3 +58,9 @@ footer { position:sticky; bottom:0; padding:12px; }
 .primary { background:var(--accent); border-color:var(--accent); color:#fff; cursor:pointer; }
 #root { min-height:100vh; display:flex; flex-direction:column; }
 footer { margin-top:auto; }
+.error { color:#a12626; }
+.toolbar { display:flex; gap:6px; margin-top:12px; }
+.editor { min-height:140px; padding:10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+.panel input, .panel select { padding:8px; border:1px solid var(--line); border-radius:8px; }
+.search { display:flex; gap:8px; margin:0 0 20px; }
+.search input { flex:1; padding:10px; border:1px solid var(--line); border-radius:8px; font:inherit; }

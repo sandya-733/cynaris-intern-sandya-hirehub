@@ -5,6 +5,7 @@ import multer from 'multer'
 import sanitizeHtml from 'sanitize-html'
 import { mkdirSync } from 'node:fs'
 import { unlink } from 'node:fs/promises'
+import { resolve } from 'node:path'
 
 const statuses = ['New', 'Shortlisted', 'Rejected']
 const text = v => typeof v === 'string' && v.trim() !== ''
@@ -21,7 +22,7 @@ export function createApp(db, secret) {
   const auth = role => (req, res, next) => {
     try { req.user = jwt.verify((req.headers.authorization || '').replace('Bearer ', ''), secret) }
     catch { return fail(res, 401, 'Log in first') }
-    if (req.user.role !== role) return fail(res, 403, `Only a ${role} can do this`)
+    if (role && req.user.role !== role) return fail(res, 403, `Only a ${role} can do this`)
     next()
   }
   const app = express()
@@ -48,9 +49,28 @@ export function createApp(db, secret) {
 
   app.get('/api/jobs', wrap(async (req, res) => {
     const page = id(req.query.page) ? Number(req.query.page) : 1
-    const { rows } = await db.query('SELECT * FROM jobs ORDER BY id DESC LIMIT 5 OFFSET $1', [(page - 1) * 5])
-    const count = await db.query('SELECT COUNT(*) FROM jobs')
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : ''
+    const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`
+    const where = "WHERE ($1 = '' OR title ILIKE $2 OR company ILIKE $2 OR location ILIKE $2)"
+    const { rows } = await db.query(`SELECT * FROM jobs ${where} ORDER BY id DESC LIMIT 5 OFFSET $3`, [q, like, (page - 1) * 5])
+    const count = await db.query(`SELECT COUNT(*) FROM jobs ${where}`, [q, like])
     res.json({ jobs: rows, page, pages: Math.max(1, Math.ceil(Number(count.rows[0].count) / 5)) })
+  }))
+
+  app.get('/api/my/jobs', auth('employer'), wrap(async (req, res) => {
+    const { rows } = await db.query('SELECT * FROM jobs WHERE employer_id=$1 ORDER BY id DESC', [req.user.id])
+    res.json(rows)
+  }))
+
+  app.get('/api/me', auth(), wrap(async (req, res) => {
+    const { rows } = await db.query('SELECT id,name,email,role FROM users WHERE id=$1', [req.user.id])
+    rows.length ? res.json(rows[0]) : fail(res, 404, 'User not found')
+  }))
+
+  app.patch('/api/me', auth(), wrap(async (req, res) => {
+    if (!text(req.body.name)) return fail(res, 400, 'name is required')
+    const { rows } = await db.query('UPDATE users SET name=$1 WHERE id=$2 RETURNING id,name,email,role', [req.body.name.trim(), req.user.id])
+    rows.length ? res.json(rows[0]) : fail(res, 404, 'User not found')
   }))
 
   app.get('/api/jobs/:id', wrap(async (req, res) => {
@@ -67,6 +87,24 @@ export function createApp(db, secret) {
       'INSERT INTO jobs (employer_id,title,company,location,description) VALUES ($1,$2,$3,$4,$5) RETURNING *',
       [req.user.id, title, company, location, sanitizeHtml(description)])
     res.status(201).json(rows[0])
+  }))
+
+  app.put('/api/jobs/:id', auth('employer'), wrap(async (req, res) => {
+    const { title, company, location, description } = req.body
+    if (!id(req.params.id) || ![title, company, location, description].every(text))
+      return fail(res, 400, 'title, company, location and description are required')
+    const { rows } = await db.query(
+      'UPDATE jobs SET title=$1,company=$2,location=$3,description=$4 WHERE id=$5 AND employer_id=$6 RETURNING *',
+      [title, company, location, sanitizeHtml(description), req.params.id, req.user.id])
+    rows.length ? res.json(rows[0]) : fail(res, 404, 'Job not found')
+  }))
+
+  app.delete('/api/jobs/:id', auth('employer'), wrap(async (req, res) => {
+    if (!id(req.params.id)) return fail(res, 404, 'Job not found')
+    const { rows } = await db.query(
+      `WITH d AS (DELETE FROM applications WHERE job_id=$1 AND EXISTS (SELECT 1 FROM jobs WHERE id=$1 AND employer_id=$2))
+       DELETE FROM jobs WHERE id=$1 AND employer_id=$2 RETURNING id`, [req.params.id, req.user.id])
+    rows.length ? res.status(204).end() : fail(res, 404, 'Job not found')
   }))
 
   app.post('/api/jobs/:id/apply', auth('seeker'), upload.single('resume'), wrap(async (req, res) => {
@@ -94,6 +132,41 @@ export function createApp(db, secret) {
        JOIN users u ON u.id=a.seeker_id WHERE a.job_id=$1 AND ($2::text IS NULL OR a.status=$2) ORDER BY a.id`,
       [req.params.id, status || null])
     res.json(rows)
+  }))
+
+  app.get('/api/applications/:id/resume', auth('employer'), wrap(async (req, res) => {
+    if (!id(req.params.id)) return fail(res, 404, 'Application not found')
+    const { rows } = await db.query(
+      'SELECT a.resume_path FROM applications a JOIN jobs j ON j.id=a.job_id WHERE a.id=$1 AND j.employer_id=$2',
+      [req.params.id, req.user.id])
+    if (!rows.length) return fail(res, 404, 'Application not found')
+    res.type('application/pdf').sendFile(resolve(rows[0].resume_path), e => e && !res.headersSent && fail(res, 404, 'Resume file not found'))
+  }))
+
+  app.get('/api/my/applications', auth('seeker'), wrap(async (req, res) => {
+    const { rows } = await db.query(
+      `SELECT a.id, a.status, a.created_at, j.id AS job_id, j.title AS job_title, j.company FROM applications a
+       JOIN jobs j ON j.id=a.job_id WHERE a.seeker_id=$1 ORDER BY a.id DESC`, [req.user.id])
+    res.json(rows)
+  }))
+
+  app.get('/api/applications', auth('employer'), wrap(async (req, res) => {
+    const { status } = req.query
+    if (status && !statuses.includes(status)) return fail(res, 400, 'Unknown status')
+    const { rows } = await db.query(
+      `SELECT a.id, a.status, j.id AS job_id, j.title AS job_title, u.name, u.email FROM applications a
+       JOIN jobs j ON j.id=a.job_id JOIN users u ON u.id=a.seeker_id
+       WHERE j.employer_id=$1 AND ($2::text IS NULL OR a.status=$2) ORDER BY j.id DESC, a.id`,
+      [req.user.id, status || null])
+    res.json(rows)
+  }))
+
+  app.patch('/api/applications/:id', auth('employer'), wrap(async (req, res) => {
+    if (!id(req.params.id) || !statuses.includes(req.body.status)) return fail(res, 400, 'Valid id and status are required')
+    const { rows } = await db.query(
+      `UPDATE applications a SET status=$1 FROM jobs j WHERE a.id=$2 AND j.id=a.job_id AND j.employer_id=$3
+       RETURNING a.id, a.status`, [req.body.status, req.params.id, req.user.id])
+    rows.length ? res.json(rows[0]) : fail(res, 404, 'Application not found')
   }))
 
   app.use((err, req, res, next) => {
